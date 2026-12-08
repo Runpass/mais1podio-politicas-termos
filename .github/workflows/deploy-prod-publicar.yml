@@ -1,0 +1,57 @@
+# Publica na PROD o que o deploy.yml mostrou. Disparo manual, so na main, e so se o commit informado for
+# o mesmo da main agora (o que foi revisado e o que vai ao ar).
+name: Deploy PROD politicas - publicar
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit revisado no preparo (SHA completo, no resumo do workflow de deploy)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  recusa:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Publicacao na PROD so a partir da main. Recebido: $GITHUB_REF"
+          exit 1
+
+  publicar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: sa-east-1
+      COMMIT: ${{ inputs.commit }}
+    steps:
+      - name: Confere o commit revisado
+        run: |
+          [ "$COMMIT" = "$GITHUB_SHA" ] ||
+            { echo "::error::A main esta em $GITHUB_SHA, nao no commit revisado $COMMIT. Prepare de novo."; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Confere a role do Environment
+        run: scripts/ci-deploy.sh papel prod "$ROLE"
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: gha-pol-prod-pub-${{ github.run_id }}
+          aws-region: sa-east-1
+      - name: Confere a conta (para se nao for a PROD)
+        run: scripts/ci-deploy.sh conta prod
+      - name: Publica
+        run: scripts/ci-deploy.sh publicar prod
