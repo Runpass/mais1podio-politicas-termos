@@ -1,0 +1,106 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  +1Podio politicas e termos - role do GitHub Actions (OIDC) que so publica os arquivos do site e invalida o
+  cache do CloudFront (candidato, NAO aplicado). Uma stack por conta, depois da stack do site.
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, prod]
+  SiteStack:
+    Type: String
+    Description: Nome da stack de site.template.yaml (runpass-<env>-politicas)
+  GitHubOrg:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9-]+$'
+  GitHubOrgId:
+    Type: String
+    AllowedPattern: '^[0-9]+$'
+    Description: ID numerico do dono (gh api repos/OWNER/REPO --jq .owner.id)
+  GitHubRepo:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9._-]+$'
+  GitHubRepoId:
+    Type: String
+    AllowedPattern: '^[0-9]+$'
+    Description: ID numerico do repositorio (gh api repos/OWNER/REPO --jq .id)
+  GitHubEnvironment:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9._-]+$'
+  GitHubBranch:
+    Type: String
+    AllowedPattern: '^[A-Za-z0-9._/-]+$'
+    Description: So execucoes nesta branch assumem a role (dev na DEV, main na PROD)
+  ExistingOidcProviderArn:
+    Type: String
+    Default: ''
+    Description: ARN do provedor OIDC do GitHub, se a conta ja tem (um por conta). Vazio = cria aqui
+
+Conditions:
+  CreateProvider: !Equals [!Ref ExistingOidcProviderArn, '']
+
+Resources:
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Condition: CreateProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub runpass-${Environment}-politicas-gha-deploy
+      Description: Assumida pelo GitHub Actions para publicar o site de politicas e termos
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If [CreateProvider, !Ref GitHubProvider, !Ref ExistingOidcProviderArn]
+            Action: sts:AssumeRoleWithWebIdentity
+            # sub no formato imutavel (IDs do dono e do repositorio) e branch fixada no IAM: o plano
+            # Free do GitHub nao aplica regras de branch dos Environments.
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubOrg}@${GitHubOrgId}/${GitHubRepo}@${GitHubRepoId}:environment:${GitHubEnvironment}
+                token.actions.githubusercontent.com:repository_id: !Ref GitHubRepoId
+                token.actions.githubusercontent.com:repository_owner_id: !Ref GitHubOrgId
+                token.actions.githubusercontent.com:ref: !Sub refs/heads/${GitHubBranch}
+      Policies:
+        - PolicyName: publicar
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: LerSaidasDaStack
+                Effect: Allow
+                Action: cloudformation:DescribeStacks
+                Resource: !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${SiteStack}/*
+              - Sid: ListarSite
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource:
+                  - !Sub
+                    - arn:${AWS::Partition}:s3:::${Bucket}
+                    - Bucket: {'Fn::ImportValue': !Sub '${SiteStack}-BucketName'}
+              - Sid: GravarSite
+                Effect: Allow
+                Action: [s3:PutObject, s3:DeleteObject]
+                Resource:
+                  - !Sub
+                    - arn:${AWS::Partition}:s3:::${Bucket}/*
+                    - Bucket: {'Fn::ImportValue': !Sub '${SiteStack}-BucketName'}
+              - Sid: InvalidarCache
+                Effect: Allow
+                Action: [cloudfront:CreateInvalidation, cloudfront:GetInvalidation]
+                Resource:
+                  - !Sub
+                    - arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${Id}
+                    - Id: {'Fn::ImportValue': !Sub '${SiteStack}-DistributionId'}
+
+Outputs:
+  DeployRoleArn:
+    Description: Valor da variavel AWS_DEPLOY_ROLE_ARN do GitHub Environment (nao e segredo)
+    Value: !GetAtt DeployRole.Arn

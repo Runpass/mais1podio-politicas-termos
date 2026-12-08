@@ -1,0 +1,96 @@
+# Publicacao do site de politicas e termos.
+# DEV: a cada push na branch dev, depois das verificacoes, publica.
+# PROD: so por disparo manual a partir da main; mostra o que mudaria e PARA. Publicar e outro workflow
+# (deploy-prod-publicar.yml), disparado de proposito depois da revisao.
+# Bootstrap por conta e variaveis dos Environments: docs/DEPLOY.md.
+name: Deploy AWS (politicas e termos)
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  recusa:
+    if: >-
+      !((github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          echo "::error::Deploy so roda em push na dev (DEV) ou por disparo manual na main (PROD). Recebido: $GITHUB_EVENT_NAME em $GITHUB_REF"
+          exit 1
+
+  verificacoes:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/dev') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    uses: ./.github/workflows/check.yml
+
+  dev:
+    needs: verificacoes
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: sa-east-1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Confere a role do Environment
+        run: scripts/ci-deploy.sh papel dev "$ROLE"
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: gha-pol-dev-${{ github.run_id }}
+          aws-region: sa-east-1
+      - name: Confere a conta (para se nao for a DEV)
+        run: scripts/ci-deploy.sh conta dev
+      - name: Mostra o que muda
+        run: scripts/ci-deploy.sh preparar dev
+      - name: Publica
+        run: scripts/ci-deploy.sh publicar dev
+
+  prod-preparar:
+    needs: verificacoes
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: sa-east-1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Confere a role do Environment
+        run: scripts/ci-deploy.sh papel prod "$ROLE"
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+      - uses: aws-actions/configure-aws-credentials@61815dcd50bd041e203e49132bacad1fd04d2708 # v5
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: gha-pol-prod-${{ github.run_id }}
+          aws-region: sa-east-1
+      - name: Confere a conta (para se nao for a PROD)
+        run: scripts/ci-deploy.sh conta prod
+      - name: Mostra o que mudaria (nao publica)
+        run: scripts/ci-deploy.sh preparar prod
+      - name: Como publicar
+        run: |
+          {
+            echo ""
+            echo "**Nada foi publicado.** Para publicar, rode o workflow *Deploy PROD politicas - publicar*"
+            echo "na main, sem novos commits, com \`commit=$GITHUB_SHA\`."
+          } >>"$GITHUB_STEP_SUMMARY"
