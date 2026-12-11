@@ -4,6 +4,11 @@ Description: >-
   cache do CloudFront (candidato, NAO aplicado). Uma stack por conta, depois da stack do site.
 
 Parameters:
+  Prefix:
+    Type: String
+    Default: runpass
+    AllowedPattern: '^[a-z0-9-]+$'
+    Description: Prefixo dos nomes de recursos (runpass na DEV; mais1podio na PROD)
   Environment:
     Type: String
     AllowedValues: [dev, prod]
@@ -50,7 +55,7 @@ Resources:
   DeployRole:
     Type: AWS::IAM::Role
     Properties:
-      RoleName: !Sub runpass-${Environment}-politicas-gha-deploy
+      RoleName: !Sub ${Prefix}-${Environment}-politicas-gha-deploy
       Description: Assumida pelo GitHub Actions para publicar o site de politicas e termos
       MaxSessionDuration: 3600
       AssumeRolePolicyDocument:
