@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publicacao do site de politicas e termos (.github/workflows/deploy.yml e deploy-prod-publicar.yml).
-# So envia os *.html da raiz ao bucket da stack runpass-<amb>-politicas e invalida o cache do CloudFront.
+# So envia os *.html da raiz ao bucket da stack <prefixo>-<amb>-politicas e invalida o cache do CloudFront.
 # Bucket, CloudFront e role sao bootstrap manual (docs/DEPLOY.md).
 #
 #   scripts/ci-deploy.sh papel <dev|prod> <arn>   confere o ARN da role antes de assumi-la
@@ -25,12 +25,20 @@ conta_esperada() {
 
 conferir_papel() {
   local amb=$1 arn=${2:-} esperado
-  esperado="arn:aws:iam::$(conta_esperada "$amb"):role/runpass-$amb-politicas-gha-deploy"
+  esperado="arn:aws:iam::$(conta_esperada "$amb"):role/$(prefixo_de "$amb")-$amb-politicas-gha-deploy"
   [ -n "$arn" ] || falha "AWS_DEPLOY_ROLE_ARN vazio no Environment $amb"
   [ "$arn" = "$esperado" ] || falha "AWS_DEPLOY_ROLE_ARN do Environment $amb e '$arn', esperado $esperado"
   echo "Role conferida: $arn"
 }
 
+# Prefixo dos nomes: a DEV mantem runpass-*; a PROD usa mais1podio-* (decisao de 11/12/2026).
+prefixo_de() {
+  case "$1" in
+    dev) echo runpass ;;
+    prod) echo mais1podio ;;
+    *) falha "Ambiente desconhecido: '$1' (use dev ou prod)" ;;
+  esac
+}
 # Trava antes de qualquer alteracao: a credencial tem de ser da conta do ambiente escolhido.
 conferir_conta() {
   local amb=$1 esperada atual
@@ -44,7 +52,7 @@ conferir_conta() {
 }
 
 saida() {
-  aws cloudformation describe-stacks --stack-name "runpass-$1-politicas" \
+  aws cloudformation describe-stacks --stack-name "$(prefixo_de "$1")-$1-politicas" \
     --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue" --output text 2>/dev/null
 }
 
@@ -55,7 +63,7 @@ conferir_base() {
   DISTRIBUICAO=$(saida "$1" DistributionId) || true
   URL=$(saida "$1" SiteUrl) || true
   [ -n "$BUCKET" ] && [ "$BUCKET" != None ] && [ -n "$DISTRIBUICAO" ] && [ "$DISTRIBUICAO" != None ] ||
-    falha "Stack runpass-$1-politicas nao existe ou sem saidas. A esteira nao cria o site; bootstrap em docs/DEPLOY.md"
+    falha "Stack $(prefixo_de "$1")-$1-politicas nao existe ou sem saidas. A esteira nao cria o site; bootstrap em docs/DEPLOY.md"
 }
 
 sincronizar() { # sincronizar <extra...>
