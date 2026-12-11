@@ -5,6 +5,11 @@ Description: >-
   Reverter = excluir a stack (o bucket e retido).
 
 Parameters:
+  Prefix:
+    Type: String
+    Default: runpass
+    AllowedPattern: '^[a-z0-9-]+$'
+    Description: Prefixo dos nomes de recursos (runpass na DEV; mais1podio na PROD)
   Environment:
     Type: String
     AllowedValues: [dev, prod]
@@ -15,7 +20,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      BucketName: !Sub runpass-${Environment}-politicas-${AWS::AccountId}
+      BucketName: !Sub ${Prefix}-${Environment}-politicas-${AWS::AccountId}
       VersioningConfiguration:
         Status: Enabled
       BucketEncryption:
@@ -41,7 +46,7 @@ Resources:
     Type: AWS::CloudFront::OriginAccessControl
     Properties:
       OriginAccessControlConfig:
-        Name: !Sub runpass-${Environment}-politicas
+        Name: !Sub ${Prefix}-${Environment}-politicas
         OriginAccessControlOriginType: s3
         SigningBehavior: always
         SigningProtocol: sigv4
@@ -50,7 +55,7 @@ Resources:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
-        Comment: !Sub runpass-${Environment}-politicas
+        Comment: !Sub ${Prefix}-${Environment}-politicas
         Enabled: true
         HttpVersion: http2and3
         IPV6Enabled: true
